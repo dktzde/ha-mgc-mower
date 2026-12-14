@@ -640,6 +640,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_cleanup_legacy_entities(hass, entry, device.serial_number)
         coordinator = HandwiseGenieDataUpdateCoordinator(
             hass,
+            config_entry=entry,
             account_client=account_client,
             client=shadow_client,
             device=device,
@@ -647,14 +648,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 seconds=entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
             ),
         )
-        await coordinator.async_refresh()
-        if not coordinator.last_update_success:
-            _LOGGER.warning(
-                "Initial refresh failed for %s (%s): %s",
-                device.alias,
-                device.serial_number,
-                coordinator.last_exception,
-            )
+        # A failed first fetch raises ConfigEntryNotReady: Home Assistant does not
+        # wait for it at startup and retries the setup later. Entities are only
+        # created from a complete first fetch, so none of them go missing.
+        await coordinator.async_config_entry_first_refresh()
         coordinators.append(coordinator)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinators

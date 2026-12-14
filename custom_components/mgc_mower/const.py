@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from aiohttp import ClientTimeout
+
 DOMAIN = "mgc_mower"
 
 CONF_API_HOST = "api_host"
@@ -23,6 +25,11 @@ DEFAULT_AREA_CODE = "32"
 
 DEFAULT_SCAN_INTERVAL = 30
 DEFAULT_SCAN_INTERVAL_DELTA = timedelta(seconds=DEFAULT_SCAN_INTERVAL)
+
+# Timeout for every cloud request. The cloud normally answers within 0.2 s;
+# a short limit keeps a slow network at Home Assistant startup from blocking
+# the setup for long. connect covers DNS lookup and opening the connection.
+REQUEST_TIMEOUT = ClientTimeout(total=10, connect=5)
 
 # Service names and attributes.
 SERVICE_START_FULL_MOW = "start_full_mow"

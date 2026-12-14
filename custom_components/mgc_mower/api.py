@@ -23,6 +23,7 @@ from .const import (
     DEFAULT_IOT_ENDPOINT,
     DEFAULT_IOT_REGION,
     IOT_ENDPOINT_TEMPLATE,
+    REQUEST_TIMEOUT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ class HandwiseCloudApiClient:
                 url,
                 headers=headers,
                 json=payload,
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -155,7 +156,7 @@ class HandwiseCloudApiClient:
         url = f"https://{self._host}/api/v1/device/bind/list"
         try:
             async with self._session.get(
-                url, headers=self._auth_headers, timeout=15
+                url, headers=self._auth_headers, timeout=REQUEST_TIMEOUT
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -214,7 +215,7 @@ class HandwiseCloudApiClient:
                 url,
                 headers=self._auth_headers,
                 params={"sn": serial_number},
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -267,7 +268,7 @@ class HandwiseCloudApiClient:
                 url,
                 headers={**self._auth_headers, "content-type": "application/json"},
                 json=payload,
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -341,7 +342,7 @@ class HandwiseCloudApiClient:
                 url,
                 headers=self._auth_headers,
                 params=params,
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -369,7 +370,7 @@ class HandwiseCloudApiClient:
             raise HandwiseGenieApiError("Area presigned URL payload missing presigned_url")
 
         try:
-            async with self._session.get(presigned_url, timeout=15) as resp:
+            async with self._session.get(presigned_url, timeout=REQUEST_TIMEOUT) as resp:
                 if resp.status != 200:
                     body = await resp.text()
                     raise HandwiseGenieApiError(
@@ -401,7 +402,7 @@ class HandwiseCloudApiClient:
                 url,
                 headers=self._auth_headers,
                 params={"sn": serial_number},
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -779,7 +780,7 @@ class HandwiseShadowApiClient:
         headers["Authorization"] = authorization
 
         try:
-            async with self._session.get(url, headers=headers, timeout=15) as response:
+            async with self._session.get(url, headers=headers, timeout=REQUEST_TIMEOUT) as response:
                 if response.status != 200:
                     body = await response.text()
                     if (
@@ -928,7 +929,7 @@ class HandwiseShadowApiClient:
                 URL(url, encoded=True),
                 headers=headers,
                 data=payload_bytes,
-                timeout=15,
+                timeout=REQUEST_TIMEOUT,
             ) as response:
                 body_text = await response.text()
                 payload: dict[str, Any] | None = None
