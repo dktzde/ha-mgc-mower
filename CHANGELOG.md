@@ -6,6 +6,11 @@ Dates are release dates (YYYY-MM-DD).
 
 ## MGC Mower, maintained by [dktzde](https://github.com/dktzde) (from 0.2.0)
 
+### 0.3.2 – 2026-12-14
+
+- **Fixed:** a slow or unreachable cloud at Home Assistant startup delayed the startup by about 30 seconds and left entities missing until the next restart. A failed first fetch now makes Home Assistant retry the setup later instead of waiting for it, and all entities are created once the cloud answers.
+- **Changed:** every cloud request gives up after 10 seconds (5 seconds to connect) instead of 15 seconds. The cloud normally answers within a fraction of a second.
+
 ### 0.3.1 – 2026-11-20
 
 - **Fixed:** the mowing progress sensor showed 200 % (or 101 %) after a run. The MGC firmware uses `mowing_progress` as a status marker once the mower is back at the dock (100 when returning, 200 while charging). Values above 100 are now shown as 100 %; the raw value is kept in the new `raw_progress` attribute. Missing, non-numeric or negative values make the sensor unknown.
