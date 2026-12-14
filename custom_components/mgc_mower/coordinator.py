@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -39,6 +40,7 @@ class HandwiseGenieDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self,
         hass: HomeAssistant,
         *,
+        config_entry: ConfigEntry,
         account_client: HandwiseCloudApiClient,
         client: HandwiseShadowApiClient,
         device: HandwiseBoundDevice,
@@ -47,6 +49,7 @@ class HandwiseGenieDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             logger=logging.getLogger(__name__),
+            config_entry=config_entry,
             name=DOMAIN,
             update_interval=update_interval,
         )
