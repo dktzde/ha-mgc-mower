@@ -77,6 +77,7 @@ def test_entities_match_their_translations(platform: str, descriptions: str) -> 
 
 def test_manifest_version_is_the_newest_changelog_entry() -> None:
     changelog = (COMPONENT.parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
-    newest = re.search(r"^### (\d+\.\d+\.\d+\S*) – \d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE)
-    assert newest, "no version heading like '### 1.2.3 – 2026-01-31'"
+    # The date may follow on the same line or stand below the heading.
+    newest = re.search(r"^### (\d+\.\d+\.\d+\S*)(?: – \d{4}-\d{2}-\d{2})?$", changelog, re.MULTILINE)
+    assert newest, "no version heading like '### 1.2.3' or '### 1.2.3 – 2026-01-31'"
     assert load("manifest.json")["version"] == newest[1]
