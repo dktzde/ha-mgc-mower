@@ -6,6 +6,14 @@ Dates are release dates (YYYY-MM-DD).
 
 ## MGC Mower, maintained by [dktzde](https://github.com/dktzde) (from 0.2.0)
 
+### 0.3.3 – 2026-12-25
+
+- **Fixed:** an action whose target was unavailable, unknown, or given as a device, area, floor or label went to **all** mowers of the account. The target is now looked up in Home Assistant's registries and only the mowers it names get the command. If a named mower is not found, the action fails with an error and nothing is sent. Without any target an action still goes to all mowers.
+- **Changed:** an action is also refused if only one of several named entities, devices or serial numbers is not a mower of this integration, or if the target is empty (e.g. from a template without a result).
+- **Fixed:** the action *Set mow height* always failed when used with its dropdown in the Home Assistant UI, because the dropdown sends text.
+- **Fixed:** a cloud answer that is not JSON (e.g. a maintenance page) is now treated like any other cloud error: Home Assistant retries the setup later instead of giving up.
+- **Fixed:** clear error messages instead of `NameError` when the cloud has not issued IoT credentials, and for incomplete schedule entries.
+
 ### 0.3.2 – 2026-12-14
 
 - **Fixed:** a slow or unreachable cloud at Home Assistant startup delayed the startup by about 30 seconds and left entities missing until the next restart. A failed first fetch now makes Home Assistant retry the setup later instead of waiting for it, and all entities are created once the cloud answers.
