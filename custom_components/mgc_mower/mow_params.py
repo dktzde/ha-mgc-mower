@@ -46,7 +46,7 @@ def raw_int_value(value: object) -> int | None:
         return int(value)
     if isinstance(value, str):
         stripped = value.strip()
-        if stripped.lstrip("-").isdigit():
+        if stripped.removeprefix("-").isdecimal():
             return int(stripped)
         return None
     if isinstance(value, dict):
