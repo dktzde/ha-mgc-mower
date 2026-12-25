@@ -341,7 +341,10 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     )
     set_height_schema = vol.Schema(
         {
-            vol.Required(ATTR_MOW_HEIGHT): vol.In(VALID_MOW_HEIGHTS),
+            # The dropdown of the UI sends text ("50"). Float first, so 50.4 is refused, not rounded.
+            vol.Required(ATTR_MOW_HEIGHT): vol.All(
+                vol.Coerce(float), vol.In(VALID_MOW_HEIGHTS), vol.Coerce(int)
+            ),
             vol.Optional(ATTR_SERIAL_NUMBER): vol.Any(cv.string, [cv.string]),
             vol.Optional("entity_id"): vol.Any(cv.entity_id, [cv.entity_id]),
         },

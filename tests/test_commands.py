@@ -100,6 +100,15 @@ def test_service_commands(service: str, data: dict[str, Any], commands: list[tup
         ("set_mow_height", {"mow_height": 25}),
         ("set_mow_height", {"mow_height": 75}),
         ("set_mow_height", {"mow_height": 52}),
+        ("set_mow_height", {"mow_height": 50.4}),
+        ("set_mow_height", {"mow_height": "25"}),
+        ("set_mow_height", {"mow_height": "52"}),
+        ("set_mow_height", {"mow_height": "50.4"}),
+        ("set_mow_height", {"mow_height": "high"}),
+        ("set_mow_height", {"mow_height": "nan"}),
+        ("set_mow_height", {"mow_height": ""}),
+        ("set_mow_height", {"mow_height": None}),
+        ("set_mow_height", {"mow_height": True}),
         ("set_mow_height", {}),
         ("set_voice_volume", {"voice_volume": 101}),
         ("set_custom_mowing_direction", {"mow_direction": 181}),
@@ -294,17 +303,32 @@ def service_fields(service: str) -> dict[str, Any]:
     return yaml.safe_load((Path(mgc_mower.__file__).parent / "services.yaml").read_text())[service]["fields"]
 
 
-@pytest.mark.xfail(
-    raises=vol.Invalid,
-    strict=True,
-    reason='the dropdown in services.yaml sends texts ("50"), the schema of set_mow_height accepts only numbers',
-)
 def test_every_offered_mow_height_is_accepted() -> None:
     mower = FakeMower()
     services = Services(mower)
     for option in service_fields("set_mow_height")["mow_height"]["selector"]["select"]["options"]:
         services.call("set_mow_height", mow_height=option)
         assert mower.commands[-2] == ("param_set", {"cutter_height": int(option), "rid_switch": 0})
+
+
+def test_mow_height_is_the_only_dropdown() -> None:
+    """A new dropdown needs a test like the one above, because the UI sends its options as text."""
+    services = yaml.safe_load((Path(mgc_mower.__file__).parent / "services.yaml").read_text())
+    dropdowns = [
+        (service, name)
+        for service, description in services.items()
+        for name, values in description["fields"].items()
+        if "select" in values["selector"]
+    ]
+    assert dropdowns == [("set_mow_height", "mow_height")]
+
+
+@pytest.mark.parametrize("height", [50, 50.0, "50"])
+def test_mow_height_is_sent_as_a_whole_number(height: Any) -> None:
+    mower = FakeMower()
+    Services(mower).call("set_mow_height", mow_height=height)
+    assert mower.commands[0] == ("param_set", {"cutter_height": 50, "rid_switch": 0})
+    assert type(mower.commands[0][1]["cutter_height"]) is int
 
 
 def test_schedule_example_works() -> None:
