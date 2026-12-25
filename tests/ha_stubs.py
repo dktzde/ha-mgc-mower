@@ -188,7 +188,7 @@ def cv_time(value: Any) -> time:
 
 
 def expand_entity_ids(hass: Any, entity_ids: list[str]) -> list[str]:
-    """helpers.group.expand_entity_ids: replace groups by their members."""
+    """helpers.group.expand_entity_ids: replace groups by their members, groups that do not exist by nothing."""
     found: list[str] = []
     for entity_id in entity_ids:
         if entity_id.startswith("group."):

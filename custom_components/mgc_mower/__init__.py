@@ -105,6 +105,30 @@ def _target_ids(target: dict, key: str) -> list:
     return value if isinstance(value, list) else [value]
 
 
+def _expand_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Replace groups by their members, but keep a group that does not exist.
+
+    The helper of Home Assistant drops such a group, and the call would look complete.
+    """
+    expanded: list[str] = []
+    pending = list(entity_ids)
+    seen: set[str] = set()
+    while pending:
+        entity_id = pending.pop(0)
+        if entity_id in seen:
+            continue
+        seen.add(entity_id)
+        if not entity_id.startswith("group."):
+            expanded.extend(expand_entity_ids(hass, [entity_id]))
+            continue
+        state = hass.states.get(entity_id)
+        if state is None or "entity_id" not in state.attributes:
+            expanded.append(entity_id)
+        else:
+            pending.extend(state.attributes["entity_id"])
+    return expanded
+
+
 def _device_serials(hass: HomeAssistant, device_id: str | None) -> set[str]:
     """Return the mower serial number of a device, empty if it is no mower of this integration."""
     device = dr.async_get(hass).async_get(device_id) if device_id else None
@@ -174,7 +198,7 @@ def _serials_in_target(
         add(ATTR_SERIAL_NUMBER, serial_number, {serial_number})
     # The registry also knows entities that are unavailable and have no attributes.
     entity_registry = er.async_get(hass)
-    for entity_id in expand_entity_ids(hass, _target_ids(target, "entity_id")):
+    for entity_id in _expand_groups(hass, _target_ids(target, "entity_id")):
         entity = entity_registry.async_get(entity_id)
         is_ours = entity is not None and entity.platform == DOMAIN
         add(

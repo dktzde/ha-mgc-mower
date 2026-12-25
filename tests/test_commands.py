@@ -138,6 +138,9 @@ def started(target: dict[str, Any], change: Callable[[FakeRegistries], Any] | No
             "group.nested": ["group.second"],
             "group.mixed": ["light.lamp", "lawn_mower.mower_2"],
             "group.empty": [],
+            "group.with_missing_group": ["lawn_mower.mower_1", "group.unknown"],
+            "group.circle": ["group.circle_back"],
+            "group.circle_back": ["group.circle", "lawn_mower.mower_2"],
         },
     )
     if change:
@@ -163,6 +166,9 @@ def test_service_without_target_goes_to_all_mowers() -> None:
         ({"entity_id": ["sensor.mower_2_battery"]}, [2]),
         ({"entity_id": ["lawn_mower.mower_1", "lawn_mower.mower_2"]}, [1, 2]),
         ({"entity_id": "group.nested"}, [2]),
+        ({"entity_id": "group.circle"}, [2]),
+        ({"entity_id": ["lawn_mower.mower_1", "group.empty"]}, [1]),
+        ({"entity_id": "lawn_mower.mower_1", "exclude": {"entity_id": ["group.unknown"]}}, [1]),
         ({"device_id": "device_2"}, [2]),
         ({"device_id": ["device_1"]}, [1]),
         ({"device_id": ["device_1"], "entity_id": "lawn_mower.mower_2"}, [1, 2]),
@@ -186,6 +192,8 @@ def test_target_reaches_only_the_named_mowers(target: dict[str, Any], numbers: l
         {"entity_id": "group.mixed"},
         {"entity_id": "group.empty"},
         {"entity_id": "group.unknown"},
+        {"entity_id": ["lawn_mower.mower_1", "group.unknown"]},
+        {"entity_id": "group.with_missing_group"},
         {"entity_id": []},
         {"device_id": "unknown"},
         {"device_id": ["device_1", "unknown"]},
@@ -327,6 +335,8 @@ def fail_command(monkeypatch: pytest.MonkeyPatch, mower: FakeMower, failing: str
         {"device_id": ["device_2", "unknown"]},
         {"serial_number": ["unknown", OTHER_SERIAL]},
         {"entity_id": "group.mixed"},
+        {"entity_id": ["group.unknown", "lawn_mower.mower_2"]},
+        {"entity_id": "group.with_missing_group"},
     ],
     ids=str,
 )
@@ -334,7 +344,14 @@ def test_halt_reaches_the_known_mowers_of_a_mixed_target(
     service: str, command: tuple[str, Any], target: dict[str, Any]
 ) -> None:
     first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
-    services = Services(first, second, groups={"group.mixed": ["lawn_mower.unknown", "lawn_mower.mower_2"]})
+    services = Services(
+        first,
+        second,
+        groups={
+            "group.mixed": ["lawn_mower.unknown", "lawn_mower.mower_2"],
+            "group.with_missing_group": ["group.unknown", "lawn_mower.mower_2"],
+        },
+    )
     with pytest.raises(
         ServiceValidationError, match=rf"found for \w+ '[\w.]*unknown'\. The command was sent to: {OTHER_SERIAL}\.$"
     ):
