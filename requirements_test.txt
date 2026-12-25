@@ -1,0 +1,6 @@
+# Test dependencies. Home Assistant itself is not needed, tests/ha_stubs.py replaces the few names the integration uses.
+aiohttp
+pytest
+pytest-timeout
+pyyaml
+voluptuous

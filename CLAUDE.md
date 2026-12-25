@@ -31,6 +31,13 @@ These rules apply to every session, also to Claude Code on the web.
 - New event codes: add them to `KNOWN_EVENT_CODES` in `event_codes.py` and to the table in `extras/event_codes/README.md`.
 - Cloud requests use the shared `REQUEST_TIMEOUT` from `const.py`; the first fetch uses `async_config_entry_first_refresh()`, so a failed fetch retries the setup instead of creating entities without data.
 
+## Tests
+
+- Run `pip install -r requirements_test.txt` in a virtual environment outside the repository, then `python -m pytest -q`. No Home Assistant, no network, no commands to a real mower.
+- `ImportError: cannot import name … from homeassistant…` means the integration uses a new Home Assistant name: add it to `tests/ha_stubs.py`.
+- Known bugs are marked `xfail(strict=True)` with the reason. The fix removes the marker; until then the run stays green, and it turns red when the bug is gone but the marker is not.
+- Only made-up serial numbers, addresses and names in tests.
+
 ## Key files
 
 - `custom_components/mgc_mower/api.py` – cloud login, AWS IoT shadow, commands
@@ -44,3 +51,5 @@ These rules apply to every session, also to Claude Code on the web.
 - `extras/event_codes/` – event code table, how-to, app screenshots
 - `images/redkey.svg` – Redkey wordmark (source for the brand PNGs, rendered with `rsvg-convert -h 128/256`)
 - `.github/workflows/hassfest.yml`, `hacs.yml` – validation, daily
+- `.github/workflows/tests.yml` – unit tests on `main` and on pull requests
+- `tests/` – unit tests; `ha_stubs.py` replaces Home Assistant, `fake_cloud.py` the HTTP session, `common.py` the mower

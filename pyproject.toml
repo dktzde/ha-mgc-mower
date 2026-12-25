@@ -1,0 +1,5 @@
+# Only tool settings; the integration itself is installed by copying custom_components/.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
