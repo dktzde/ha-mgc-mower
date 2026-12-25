@@ -17,19 +17,20 @@ from yarl import URL
 class Reply:
     """HTTP answer with the methods of aiohttp.ClientResponse that the integration uses."""
 
-    def __init__(self, payload: Any = None, *, status: int = 200, body: str | None = None) -> None:
+    def __init__(self, payload: Any = None, *, status: int = 200, body: str | bytes | None = None) -> None:
         self.status = status
         self.headers: dict[str, str] = {}
-        self._body = json.dumps(payload) if body is None else body
+        body = json.dumps(payload) if body is None else body
+        self._body = body.encode() if isinstance(body, str) else body
 
-    async def text(self) -> str:
-        return self._body
+    async def text(self, *, errors: str = "strict") -> str:
+        return self._body.decode(errors=errors)
 
     async def json(self, *, content_type: str | None = "application/json") -> Any:
-        """Like aiohttp: None for an empty body, JSONDecodeError for anything that is not JSON."""
+        """Like aiohttp: None for an empty body, ValueError for anything that is not JSON."""
         assert content_type is None, "the cloud sends JSON with other content types, too"
         stripped = self._body.strip()
-        return json.loads(stripped) if stripped else None
+        return json.loads(stripped.decode()) if stripped else None
 
 
 @dataclass

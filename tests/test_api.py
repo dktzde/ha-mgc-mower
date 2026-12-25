@@ -113,6 +113,11 @@ ACCOUNT_CALLS: dict[str, Callable[[api.HandwiseCloudApiClient], Awaitable[Any]]]
 }
 account_calls = pytest.mark.parametrize("call", ACCOUNT_CALLS.values(), ids=ACCOUNT_CALLS)
 
+LATIN_1_PAGE = "<html>Maintenance costs £1</html>".encode("latin-1")  # no valid UTF-8
+not_json = pytest.mark.parametrize(
+    "body", ["<html>Maintenance</html>", '{"code": 0', LATIN_1_PAGE], ids=["html", "cut off", "latin-1"]
+)
+
 
 @account_calls
 @pytest.mark.parametrize(
@@ -140,16 +145,26 @@ def test_account_errors_are_reported_as_api_error(
     assert request.timeout is REQUEST_TIMEOUT
 
 
-@pytest.mark.xfail(
-    raises=json.JSONDecodeError,
-    strict=True,
-    reason="a 200 answer that is not JSON (e.g. a maintenance page) escapes as JSONDecodeError; during the setup "
-    "Home Assistant then does not retry, because only HandwiseGenieApiError is turned into ConfigEntryNotReady",
-)
 @account_calls
-def test_account_answer_that_is_not_json_is_an_api_error(call: Callable[..., Awaitable[Any]]) -> None:
-    with pytest.raises(api.HandwiseGenieApiError):
-        asyncio.run(call(cloud_client(FakeSession(Reply(body="<html>Maintenance</html>")))))
+@not_json
+def test_account_answer_that_is_not_json_is_an_api_error(
+    call: Callable[..., Awaitable[Any]], body: str | bytes
+) -> None:
+    with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):
+        asyncio.run(call(cloud_client(FakeSession(Reply(body=body)))))
+
+
+@account_calls
+def test_error_page_that_is_not_utf8_is_an_api_error(call: Callable[..., Awaitable[Any]]) -> None:
+    with pytest.raises(api.HandwiseGenieApiError, match=r"\(503\): .*Maintenance costs .1"):
+        asyncio.run(call(cloud_client(FakeSession(Reply(body=LATIN_1_PAGE, status=503)))))
+
+
+@not_json
+def test_area_file_that_is_not_json_is_an_api_error(body: str | bytes) -> None:
+    session = FakeSession(ok({"presigned_url": "https://files.example.com/area.txt"}), Reply(body=body))
+    with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):
+        asyncio.run(cloud_client(session).async_get_device_area_definition(SERIAL))
 
 
 @pytest.mark.parametrize("name", [name for name in ACCOUNT_CALLS if name != "login"])
@@ -337,12 +352,33 @@ def test_state_errors_are_reported_as_api_error(reply: Reply | Exception) -> Non
     assert len(session.requests) == 1
 
 
-@pytest.mark.xfail(
-    raises=json.JSONDecodeError, strict=True, reason="same as test_account_answer_that_is_not_json_is_an_api_error"
-)
-def test_state_that_is_not_json_is_an_api_error() -> None:
-    with pytest.raises(api.HandwiseGenieApiError):
-        asyncio.run(shadow_client(FakeSession(Reply(body="<html>"))).async_get_shadow_reported_state())
+def test_area_file_with_damaged_text_is_refused() -> None:
+    """Damaged bytes must not end up in the zones, also when the rest is still readable as JSON."""
+    damaged = b'{"custom_areas": [{"id": 1, "name": "test-\xffzone"}]}'
+    session = FakeSession(ok({"presigned_url": "https://files.example.com/area.txt"}), Reply(body=damaged))
+    with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):
+        asyncio.run(cloud_client(session).async_get_device_area_definition(SERIAL))
+
+
+def test_accepted_command_stays_accepted_when_the_answer_has_damaged_text() -> None:
+    """The mower already has the command and nothing is read from the answer, so an error would be wrong."""
+    session = FakeSession(Reply(body=b'{"message": "OK \xff"}'))
+    asyncio.run(shadow_client(session).async_publish_service_command(cmd="stop_all_tasks", data=1))
+    assert len(session.requests) == 1
+
+
+@not_json
+def test_state_that_is_not_json_is_an_api_error(body: str | bytes) -> None:
+    with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):
+        asyncio.run(shadow_client(FakeSession(Reply(body=body))).async_get_shadow_reported_state())
+
+
+@not_json
+def test_command_answer_that_is_not_json_is_an_api_error_and_not_repeated(body: str | bytes) -> None:
+    session = FakeSession(Reply(body=body))
+    with pytest.raises(api.HandwiseGenieApiError, match=r"failed \(200\)"):
+        asyncio.run(shadow_client(session).async_publish_service_command(cmd="stop_all_tasks", data=1))
+    assert len(session.requests) == 1
 
 
 def test_refused_state_request_is_repeated_once_with_new_credentials() -> None:
@@ -401,16 +437,23 @@ def test_credentials_cannot_be_renewed_without_an_account() -> None:
         asyncio.run(client.async_ensure_temporary_credentials())
 
 
-@pytest.mark.xfail(
-    raises=NameError,
-    strict=True,
-    reason="the fallback without temporary credentials uses the constants AWS_ACCESS_KEY_*, AWS_SECRET_KEY_* and "
-    "CN_NORTHWEST_IOT_ENDPOINT, which api.py neither defines nor imports",
+@pytest.mark.parametrize("endpoint", [ENDPOINT, "abc.iot.cn-northwest-1.amazonaws.com.cn"])
+@pytest.mark.parametrize(
+    "request_to_mower",
+    [
+        lambda client: client.async_get_shadow_reported_state(),
+        lambda client: client.async_publish_service_command(cmd="mow_start", data=1),
+    ],
+    ids=["state", "command"],
 )
-def test_request_without_credentials_is_an_api_error() -> None:
-    session = FakeSession(FORBIDDEN)
-    with pytest.raises(api.HandwiseGenieApiError):
-        asyncio.run(shadow_client(session, credentials=False, account=False).async_get_shadow_reported_state())
+def test_request_without_credentials_is_an_api_error(
+    request_to_mower: Callable[[api.HandwiseShadowApiClient], Awaitable[Any]], endpoint: str
+) -> None:
+    session = FakeSession()
+    client = shadow_client(session, credentials=False, account=False, iot_endpoint=endpoint)
+    with pytest.raises(api.HandwiseGenieApiError, match="No IoT credentials"):
+        asyncio.run(request_to_mower(client))
+    assert session.requests == []
 
 
 # -- endpoint and region -------------------------------------------------------------------------------

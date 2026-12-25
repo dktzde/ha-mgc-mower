@@ -42,11 +42,9 @@ def test_raw_int_value(value: Any, number: int | None) -> None:
     assert mow_params.raw_int_value(value) == number
 
 
-@pytest.mark.xfail(
-    raises=ValueError, strict=True, reason='raw_int_value checks lstrip("-"), so "--5" passes the check and int() fails'
-)
-def test_raw_int_value_ignores_malformed_numbers() -> None:
-    assert mow_params.raw_int_value("--5") is None
+@pytest.mark.parametrize("text", ["--5", "-", "5-", "\u00b2"])  # the last one is a superscript 2
+def test_raw_int_value_ignores_malformed_numbers(text: str) -> None:
+    assert mow_params.raw_int_value(text) is None
 
 
 @pytest.mark.parametrize(

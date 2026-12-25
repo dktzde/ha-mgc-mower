@@ -95,6 +95,9 @@ def build_schedule_command(entries: list[dict[str, Any]]) -> dict[str, Any]:
         weekdays = entry.get("weekdays") or ([entry["weekday"]] if entry.get("weekday") else [])
         if not weekdays:
             raise ValueError("Each schedule entry needs weekday or weekdays")
+        for key in ("start", "cutter_height"):
+            if entry.get(key) is None:
+                raise ValueError(f"Each schedule entry needs {key}")
         start = _seconds(entry["start"])
         end = UNTIL_FINISHED if entry.get("end") is None else _seconds(entry["end"])
         if end != UNTIL_FINISHED and end <= start:
@@ -108,7 +111,9 @@ def build_schedule_command(entries: list[dict[str, Any]]) -> dict[str, Any]:
                 f"Cutting height must be {MIN_CUTTER_HEIGHT}-{MAX_CUTTER_HEIGHT} mm "
                 f"in steps of {CUTTER_HEIGHT_STEP} mm"
             )
-        direction = DIRECTIONS[entry.get("direction", "perpendicular")]
+        direction = DIRECTIONS.get(entry.get("direction", "perpendicular"))
+        if direction is None:
+            raise ValueError(f"Direction must be one of {', '.join(DIRECTIONS)}")
         for weekday in weekdays:
             value.append(
                 {

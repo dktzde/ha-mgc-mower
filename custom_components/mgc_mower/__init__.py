@@ -11,9 +11,14 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import label_registry as lr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.group import expand_entity_ids
 from homeassistant.loader import async_get_integration
 
 from .api import HandwiseCloudApiClient, HandwiseGenieApiError, HandwiseShadowApiClient
@@ -66,6 +71,17 @@ PLATFORMS = [
 ]
 _LOGGER = logging.getLogger(__name__)
 VALID_MOW_HEIGHTS = list(range(30, 75, 5))
+# Everything a service call can name a mower with. The area, floor, label, device and exclude keys
+# come from the target picker of Home Assistant and pass the service schemas as extra keys.
+TARGET_KEYS: tuple[str, ...] = (
+    ATTR_SERIAL_NUMBER,
+    "entity_id",
+    "device_id",
+    "area_id",
+    "floor_id",
+    "label_id",
+    "exclude",
+)
 LEGACY_ENTITY_SUFFIXES: tuple[str, ...] = (
     "enable_custom_mowing_direction",
     "custom_mowing_direction_enable",
@@ -83,45 +99,192 @@ def _all_coordinators(hass: HomeAssistant) -> list[HandwiseGenieDataUpdateCoordi
     return coordinators
 
 
-def _resolve_target_coordinators(
-    hass: HomeAssistant, service_data: dict
-) -> list[HandwiseGenieDataUpdateCoordinator]:
-    coordinators = _all_coordinators(hass)
-    if not coordinators:
+def _target_ids(target: dict, key: str) -> list:
+    """Return the ids given for one target key ("none" is Home Assistant's empty target)."""
+    value = target.get(key)
+    if value is None or value == "none":
         return []
+    return value if isinstance(value, list) else [value]
 
-    requested_serials: set[str] = set()
 
-    serial_value = service_data.get(ATTR_SERIAL_NUMBER)
-    if isinstance(serial_value, str) and serial_value:
-        requested_serials.add(serial_value)
-    elif isinstance(serial_value, list):
-        requested_serials.update(
-            item for item in serial_value if isinstance(item, str) and item
+def _expand_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Replace groups by their members, but keep a group that does not exist.
+
+    The helper of Home Assistant drops such a group, and the call would look complete.
+    """
+    expanded: list[str] = []
+    pending = list(entity_ids)
+    seen: set[str] = set()
+    while pending:
+        entity_id = pending.pop(0)
+        if entity_id in seen:
+            continue
+        seen.add(entity_id)
+        if not entity_id.startswith("group."):
+            expanded.extend(expand_entity_ids(hass, [entity_id]))
+            continue
+        state = hass.states.get(entity_id)
+        if state is None or "entity_id" not in state.attributes:
+            expanded.append(entity_id)
+        else:
+            pending.extend(state.attributes["entity_id"])
+    return expanded
+
+
+def _device_serials(hass: HomeAssistant, device_id: str | None) -> set[str]:
+    """Return the mower serial number of a device, empty if it is no mower of this integration."""
+    device = dr.async_get(hass).async_get(device_id) if device_id else None
+    if device is None:
+        return set()
+    return {
+        identifier[1] for identifier in device.identifiers if identifier[0] == DOMAIN
+    }
+
+
+def _is_mower_in(
+    hass: HomeAssistant,
+    serial_number: str,
+    *,
+    areas: set[str],
+    floors: set[str],
+    labels: set[str],
+    include_hidden: bool,
+) -> bool:
+    """Return whether an area, floor or label covers the lawn mower entity of a mower.
+
+    Same as for the built-in lawn_mower actions: the area of the entity wins over the
+    area of its device, and hidden entities are only found by their id.
+    """
+    entity_registry = er.async_get(hass)
+    entity_id = entity_registry.async_get_entity_id(
+        "lawn_mower", DOMAIN, f"{serial_number}_lawn_mower"
+    )
+    entity = entity_registry.async_get(entity_id) if entity_id else None
+    if entity is None or (entity.hidden_by is not None and not include_hidden):
+        return False
+    device = (
+        dr.async_get(hass).async_get(entity.device_id) if entity.device_id else None
+    )
+    area_id = entity.area_id or (device.area_id if device else None)
+    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+    mower_labels = set(entity.labels)
+    if device is not None:
+        mower_labels |= device.labels
+    if area is not None:
+        mower_labels |= area.labels
+    return (
+        area_id in areas
+        or (area is not None and area.floor_id in floors)
+        or not labels.isdisjoint(mower_labels)
+    )
+
+
+def _serials_in_target(
+    hass: HomeAssistant,
+    target: dict,
+    serial_numbers: set[str],
+    *,
+    include_hidden: bool = False,
+) -> tuple[set[str], list[str]]:
+    """Return which of the mowers a target names, and the named items that are none of them."""
+    found: set[str] = set()
+    unknown: list[str] = []
+
+    def add(key: str, item: str, serials: set[str]) -> None:
+        if serials & serial_numbers:
+            found.update(serials & serial_numbers)
+        else:
+            unknown.append(f"{key} '{item}'")
+
+    for serial_number in _target_ids(target, ATTR_SERIAL_NUMBER):
+        add(ATTR_SERIAL_NUMBER, serial_number, {serial_number})
+    # The registry also knows entities that are unavailable and have no attributes.
+    entity_registry = er.async_get(hass)
+    for entity_id in _expand_groups(hass, _target_ids(target, "entity_id")):
+        entity = entity_registry.async_get(entity_id)
+        is_ours = entity is not None and entity.platform == DOMAIN
+        add(
+            "entity_id",
+            entity_id,
+            _device_serials(hass, entity.device_id) if is_ours else set(),
         )
+    for device_id in _target_ids(target, "device_id"):
+        add("device_id", device_id, _device_serials(hass, device_id))
 
-    entity_ids = service_data.get("entity_id")
-    if isinstance(entity_ids, str):
-        entity_ids = [entity_ids]
-    if isinstance(entity_ids, list):
-        for entity_id in entity_ids:
-            if not isinstance(entity_id, str):
-                continue
-            state = hass.states.get(entity_id)
-            if state is None:
-                continue
-            serial_number = state.attributes.get(ATTR_SERIAL_NUMBER)
-            if isinstance(serial_number, str) and serial_number:
-                requested_serials.add(serial_number)
+    # An area without a mower is fine next to another target, one that does not exist is not.
+    for key, get_entry in (
+        ("area_id", ar.async_get(hass).async_get_area),
+        ("floor_id", fr.async_get(hass).async_get_floor),
+        ("label_id", lr.async_get(hass).async_get_label),
+    ):
+        unknown.extend(
+            f"{key} '{item}'"
+            for item in _target_ids(target, key)
+            if get_entry(item) is None
+        )
+    areas = set(_target_ids(target, "area_id"))
+    floors = set(_target_ids(target, "floor_id"))
+    labels = set(_target_ids(target, "label_id"))
+    if areas or floors or labels:
+        found.update(
+            serial_number
+            for serial_number in serial_numbers
+            if _is_mower_in(
+                hass,
+                serial_number,
+                areas=areas,
+                floors=floors,
+                labels=labels,
+                include_hidden=include_hidden,
+            )
+        )
+    return found, unknown
 
-    if not requested_serials:
-        return coordinators
 
+def _find_target_coordinators(
+    hass: HomeAssistant, service_data: dict
+) -> tuple[list[HandwiseGenieDataUpdateCoordinator], list[str]]:
+    """Return the mowers a service call is meant for, and the named items that are no mower.
+
+    A call without any target goes to all mowers. A target that does not lead to a
+    mower is an error, it must never widen the call to all mowers.
+    """
+    coordinators = _all_coordinators(hass)
+    if not any(key in service_data for key in TARGET_KEYS):
+        return coordinators, []
+
+    serial_numbers = {coordinator.client.serial_number for coordinator in coordinators}
+    found, unknown = _serials_in_target(hass, service_data, serial_numbers)
+    if exclude := service_data.get("exclude"):
+        # Excluding something that is no mower is fine, e.g. a light in the same area.
+        found -= _serials_in_target(
+            hass, exclude, serial_numbers, include_hidden=True
+        )[0]
+    if not found:
+        what = f"for {', '.join(unknown)}" if unknown else "in the given target"
+        raise ServiceValidationError(
+            f"No target mower found {what}. No command was sent."
+        )
     return [
         coordinator
         for coordinator in coordinators
-        if coordinator.client.serial_number in requested_serials
-    ]
+        if coordinator.client.serial_number in found
+    ], unknown
+
+
+def _resolve_target_coordinators(
+    hass: HomeAssistant, service_data: dict
+) -> list[HandwiseGenieDataUpdateCoordinator]:
+    """Return the mowers of a service call that starts or changes something.
+
+    It is refused completely if only one of the named items is no mower.
+    """
+    coordinators, unknown = _find_target_coordinators(hass, service_data)
+    if unknown:
+        raise ServiceValidationError(
+            f"No target mower found for {', '.join(unknown)}. No command was sent."
+        )
+    return coordinators
 
 
 def _normalize_zone_selector(value: object) -> list[str | int]:
@@ -227,7 +390,10 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     )
     set_height_schema = vol.Schema(
         {
-            vol.Required(ATTR_MOW_HEIGHT): vol.In(VALID_MOW_HEIGHTS),
+            # The dropdown of the UI sends text ("50"). Float first, so 50.4 is refused, not rounded.
+            vol.Required(ATTR_MOW_HEIGHT): vol.All(
+                vol.Coerce(float), vol.In(VALID_MOW_HEIGHTS), vol.Coerce(int)
+            ),
             vol.Optional(ATTR_SERIAL_NUMBER): vol.Any(cv.string, [cv.string]),
             vol.Optional("entity_id"): vol.Any(cv.entity_id, [cv.entity_id]),
         },
@@ -312,25 +478,45 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
             await _async_sync_after_command(coordinator)
 
-    async def _handle_stop_mow(service_call) -> None:
-        targets = _resolve_target_coordinators(hass, service_call.data)
+    async def _async_halt_targets(service_call, cmd: str) -> None:
+        """Send a command that ends mowing to every mower that can be reached.
+
+        An unknown item in the target or a cloud error for one mower must not keep
+        the others running, so problems are only reported at the end.
+        """
+        targets, unknown = _find_target_coordinators(hass, service_call.data)
         if not targets:
             raise HandwiseGenieApiError("No target Handwise mower found")
+        reached: list[HandwiseGenieDataUpdateCoordinator] = []
+        failures: list[str] = []
         for coordinator in targets:
-            await coordinator.client.async_publish_service_command(
-                cmd="stop_all_tasks", data=1
-            )
-            await _async_sync_after_command(coordinator)
+            try:
+                await coordinator.client.async_publish_service_command(cmd=cmd, data=1)
+            except HandwiseGenieApiError as err:
+                failures.append(f"Mower {coordinator.client.serial_number}: {err}.")
+            else:
+                reached.append(coordinator)
+        for coordinator in reached:
+            try:
+                await _async_sync_after_command(coordinator)
+            except HandwiseGenieApiError as err:
+                failures.append(f"Mower {coordinator.client.serial_number}: {err}.")
+        if not unknown and not failures:
+            return
+        message = list(failures)
+        if unknown:
+            message.insert(0, f"No target mower found for {', '.join(unknown)}.")
+        if reached:
+            serials = ", ".join(item.client.serial_number for item in reached)
+            message.append(f"The command was sent to: {serials}.")
+        error = HandwiseGenieApiError if failures else ServiceValidationError
+        raise error(" ".join(message))
+
+    async def _handle_stop_mow(service_call) -> None:
+        await _async_halt_targets(service_call, "stop_all_tasks")
 
     async def _handle_return_to_dock(service_call) -> None:
-        targets = _resolve_target_coordinators(hass, service_call.data)
-        if not targets:
-            raise HandwiseGenieApiError("No target Handwise mower found")
-        for coordinator in targets:
-            await coordinator.client.async_publish_service_command(
-                cmd="charge_start", data=1
-            )
-            await _async_sync_after_command(coordinator)
+        await _async_halt_targets(service_call, "charge_start")
 
     async def _handle_set_mow_height(service_call) -> None:
         targets = _resolve_target_coordinators(hass, service_call.data)
@@ -622,7 +808,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         except HandwiseGenieApiError as err:
             _LOGGER.warning(
-                "Failed to fetch temporary IoT credentials for %s (%s), falling back to static signing: %s",
+                "Failed to fetch temporary IoT credentials for %s (%s), trying again with the first status request: %s",
                 device.alias,
                 device.serial_number,
                 err,
