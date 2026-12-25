@@ -54,6 +54,8 @@ class FakeRegistries:
             name: SimpleNamespace(floor_id=floor, labels=set())
             for name, floor in {"garden": "outside", "yard": "outside", "kitchen": "inside"}.items()
         }
+        self.floors = {"outside": SimpleNamespace(), "inside": SimpleNamespace()}
+        self.labels = {"mowers": SimpleNamespace(), "batteries": SimpleNamespace()}
         self.devices = {"device_lamp": self._device(("lamp", "1"))}
         self.entities = {"light.lamp": self._entity("lamp", "device_lamp", "1")}
         for number, mower in enumerate(mowers, start=1):
@@ -85,6 +87,8 @@ class FakeRegistries:
         """Return the attributes from which tests/ha_stubs.py takes the registries."""
         return {
             "area_registry": SimpleNamespace(async_get_area=self.areas.get),
+            "floor_registry": SimpleNamespace(async_get_floor=self.floors.get),
+            "label_registry": SimpleNamespace(async_get_label=self.labels.get),
             "device_registry": SimpleNamespace(async_get=self.devices.get),
             "entity_registry": SimpleNamespace(async_get=self.entities.get, async_get_entity_id=self._entity_id),
         }

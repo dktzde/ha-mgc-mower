@@ -15,6 +15,8 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.group import expand_entity_ids
 from homeassistant.loader import async_get_integration
@@ -209,6 +211,17 @@ def _serials_in_target(
     for device_id in _target_ids(target, "device_id"):
         add("device_id", device_id, _device_serials(hass, device_id))
 
+    # An area without a mower is fine next to another target, one that does not exist is not.
+    for key, get_entry in (
+        ("area_id", ar.async_get(hass).async_get_area),
+        ("floor_id", fr.async_get(hass).async_get_floor),
+        ("label_id", lr.async_get(hass).async_get_label),
+    ):
+        unknown.extend(
+            f"{key} '{item}'"
+            for item in _target_ids(target, key)
+            if get_entry(item) is None
+        )
     areas = set(_target_ids(target, "area_id"))
     floors = set(_target_ids(target, "floor_id"))
     labels = set(_target_ids(target, "label_id"))

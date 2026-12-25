@@ -172,6 +172,8 @@ def test_service_without_target_goes_to_all_mowers() -> None:
         ({"device_id": "device_2"}, [2]),
         ({"device_id": ["device_1"]}, [1]),
         ({"device_id": ["device_1"], "entity_id": "lawn_mower.mower_2"}, [1, 2]),
+        ({"device_id": "device_1", "area_id": "kitchen", "floor_id": "inside", "label_id": "mowers"}, [1]),
+        ({"device_id": "device_1", "exclude": {"area_id": ["unknown"]}}, [1]),
         ({"device_id": ["device_1", "device_2"], "exclude": {"entity_id": ["lawn_mower.mower_1"]}}, [2]),
     ],
 )
@@ -204,6 +206,9 @@ def test_target_reaches_only_the_named_mowers(target: dict[str, Any], numbers: l
         {"area_id": "unknown"},
         {"floor_id": "outside"},
         {"label_id": "mowers"},
+        {"device_id": "device_1", "area_id": "unknown"},
+        {"device_id": "device_1", "floor_id": ["outside", "unknown"]},
+        {"device_id": "device_1", "label_id": "unknown"},
         {"device_id": "device_1", "exclude": {"device_id": "device_1"}},
         {"exclude": {"device_id": "device_1"}},
     ],
@@ -255,7 +260,10 @@ def test_labels(labelled: str) -> None:
 def test_label_on_another_entity_of_the_mower_does_not_start_it() -> None:
     # e.g. a label for all battery sensors
     with pytest.raises(ServiceValidationError):
-        started({"label_id": "x"}, lambda registries: registries.entities["sensor.mower_1_battery"].labels.add("x"))
+        started(
+            {"label_id": "batteries"},
+            lambda registries: registries.entities["sensor.mower_1_battery"].labels.add("batteries"),
+        )
 
 
 def test_hidden_mower_is_only_reached_by_its_id_but_can_be_excluded_by_area() -> None:
@@ -334,6 +342,9 @@ def fail_command(monkeypatch: pytest.MonkeyPatch, mower: FakeMower, failing: str
         {"entity_id": ["lawn_mower.unknown", "lawn_mower.mower_2"]},
         {"device_id": ["device_2", "unknown"]},
         {"serial_number": ["unknown", OTHER_SERIAL]},
+        {"device_id": "device_2", "area_id": "unknown"},
+        {"device_id": "device_2", "floor_id": "unknown"},
+        {"device_id": "device_2", "label_id": "unknown"},
         {"entity_id": "group.mixed"},
         {"entity_id": ["group.unknown", "lawn_mower.mower_2"]},
         {"entity_id": "group.with_missing_group"},

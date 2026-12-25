@@ -261,7 +261,9 @@ _MODULES: dict[str, dict[str, Any]] = {
         "async_entries_for_config_entry": _unused,
         "async_get": lambda hass: hass.entity_registry,
     },
+    "homeassistant.helpers.floor_registry": {"async_get": lambda hass: hass.floor_registry},
     "homeassistant.helpers.group": {"expand_entity_ids": expand_entity_ids},
+    "homeassistant.helpers.label_registry": {"async_get": lambda hass: hass.label_registry},
     "homeassistant.helpers.storage": {"Store": Store},
     "homeassistant.helpers.update_coordinator": {
         "CoordinatorEntity": CoordinatorEntity,
