@@ -9,7 +9,7 @@ Dates are release dates (YYYY-MM-DD).
 ### 0.3.3 – 2026-12-25
 
 - **Fixed:** an action whose target was unavailable, unknown, or given as a device, area, floor or label went to **all** mowers of the account. The target is now looked up in Home Assistant's registries and only the mowers it names get the command. If a named mower is not found, the action fails with an error. Without any target an action still goes to all mowers.
-- **Changed:** an action that starts or sets something is refused completely if only one of several named entities, devices or serial numbers is not a mower of this integration. Every action is refused if the target is empty (e.g. from a template without a result).
+- **Changed:** an action that starts or sets something is refused completely if only one of several named entities, devices or serial numbers is not a mower of this integration, or if a named group, area, floor or label does not exist. Every action is refused if the target is empty (e.g. from a template without a result).
 - **Changed:** *Stop mow* and *Return to dock* always go to every mower that can be reached. An unknown item in the target or a cloud error for one mower is reported afterwards.
 - **Fixed:** the action *Set mow height* always failed when used with its dropdown in the Home Assistant UI, because the dropdown sends text.
 - **Fixed:** a cloud answer that is not JSON (e.g. a maintenance page) is now treated like any other cloud error: Home Assistant retries the setup later instead of giving up.
