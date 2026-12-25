@@ -352,6 +352,21 @@ def test_state_errors_are_reported_as_api_error(reply: Reply | Exception) -> Non
     assert len(session.requests) == 1
 
 
+def test_area_file_with_damaged_text_is_refused() -> None:
+    """Damaged bytes must not end up in the zones, also when the rest is still readable as JSON."""
+    damaged = b'{"custom_areas": [{"id": 1, "name": "test-\xffzone"}]}'
+    session = FakeSession(ok({"presigned_url": "https://files.example.com/area.txt"}), Reply(body=damaged))
+    with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):
+        asyncio.run(cloud_client(session).async_get_device_area_definition(SERIAL))
+
+
+def test_accepted_command_stays_accepted_when_the_answer_has_damaged_text() -> None:
+    """The mower already has the command and nothing is read from the answer, so an error would be wrong."""
+    session = FakeSession(Reply(body=b'{"message": "OK \xff"}'))
+    asyncio.run(shadow_client(session).async_publish_service_command(cmd="stop_all_tasks", data=1))
+    assert len(session.requests) == 1
+
+
 @not_json
 def test_state_that_is_not_json_is_an_api_error(body: str | bytes) -> None:
     with pytest.raises(api.HandwiseGenieApiError, match="not valid JSON"):

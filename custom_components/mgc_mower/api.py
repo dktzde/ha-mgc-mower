@@ -387,16 +387,11 @@ class HandwiseCloudApiClient:
                     raise HandwiseGenieApiError(
                         f"Area definition download failed ({resp.status}): {body[:300]}"
                     )
-                text = await resp.text(errors="replace")
+                area_definition = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
             raise HandwiseGenieApiError("Request timed out") from err
-
-        try:
-            area_definition = json.loads(text)
-        except json.JSONDecodeError as err:
-            raise HandwiseGenieApiError("Area definition is not valid JSON") from err
 
         if not isinstance(area_definition, dict):
             raise HandwiseGenieApiError("Area definition payload type is not an object")
@@ -937,6 +932,8 @@ class HandwiseShadowApiClient:
                 data=payload_bytes,
                 timeout=REQUEST_TIMEOUT,
             ) as response:
+                # Damaged text is no reason to report an accepted command as failed: nothing is
+                # read from the answer of a command, it only has to be a JSON object.
                 body_text = await response.text(errors="replace")
                 payload: dict[str, Any] | None = None
                 try:
