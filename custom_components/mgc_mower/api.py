@@ -14,7 +14,7 @@ from typing import Any
 import uuid
 from urllib.parse import parse_qs, quote, urlparse
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientError, ClientResponse, ClientSession
 from yarl import URL
 
 from homeassistant.exceptions import HomeAssistantError
@@ -31,6 +31,17 @@ _LOGGER = logging.getLogger(__name__)
 
 class HandwiseGenieApiError(HomeAssistantError):
     """Raised when the Handwise API request fails."""
+
+
+async def _async_read_json(response: ClientResponse) -> Any:
+    """Return the JSON of an answer, whatever content type it claims to have.
+
+    A maintenance or login page with status 200 is an API error like any other.
+    """
+    try:
+        return await response.json(content_type=None)
+    except ValueError as err:  # JSONDecodeError or UnicodeDecodeError
+        raise HandwiseGenieApiError("The cloud answer is not valid JSON") from err
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,11 +119,11 @@ class HandwiseCloudApiClient:
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Login failed ({resp.status}): {body[:300]}"
                     )
-                data = await resp.json(content_type=None)
+                data = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -159,11 +170,11 @@ class HandwiseCloudApiClient:
                 url, headers=self._auth_headers, timeout=REQUEST_TIMEOUT
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Bind list failed ({resp.status}): {body[:300]}"
                     )
-                payload = await resp.json(content_type=None)
+                payload = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -218,11 +229,11 @@ class HandwiseCloudApiClient:
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Device region failed ({resp.status}): {body[:300]}"
                     )
-                payload = await resp.json(content_type=None)
+                payload = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -271,11 +282,11 @@ class HandwiseCloudApiClient:
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"IoT STS failed ({resp.status}): {body[:300]}"
                     )
-                response_payload = await resp.json(content_type=None)
+                response_payload = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -345,11 +356,11 @@ class HandwiseCloudApiClient:
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Area presigned URL failed ({resp.status}): {body[:300]}"
                     )
-                payload = await resp.json(content_type=None)
+                payload = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -372,11 +383,11 @@ class HandwiseCloudApiClient:
         try:
             async with self._session.get(presigned_url, timeout=REQUEST_TIMEOUT) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Area definition download failed ({resp.status}): {body[:300]}"
                     )
-                text = await resp.text()
+                text = await resp.text(errors="replace")
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -405,11 +416,11 @@ class HandwiseCloudApiClient:
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await resp.text(errors="replace")
                     raise HandwiseGenieApiError(
                         f"Presigned URL failed ({resp.status}): {body[:300]}"
                     )
-                payload = await resp.json(content_type=None)
+                payload = await _async_read_json(resp)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -782,7 +793,7 @@ class HandwiseShadowApiClient:
         try:
             async with self._session.get(url, headers=headers, timeout=REQUEST_TIMEOUT) as response:
                 if response.status != 200:
-                    body = await response.text()
+                    body = await response.text(errors="replace")
                     if (
                         self._is_forbidden_status(response.status)
                         and allow_credential_refresh
@@ -804,7 +815,7 @@ class HandwiseShadowApiClient:
                         f"'{self._iot_endpoint}' (region '{self.signing_region}'): "
                         f"{body[:300]}"
                     )
-                payload = await response.json(content_type=None)
+                payload = await _async_read_json(response)
         except ClientError as err:
             raise HandwiseGenieApiError(f"Network error: {err}") from err
         except TimeoutError as err:
@@ -931,7 +942,7 @@ class HandwiseShadowApiClient:
                 data=payload_bytes,
                 timeout=REQUEST_TIMEOUT,
             ) as response:
-                body_text = await response.text()
+                body_text = await response.text(errors="replace")
                 payload: dict[str, Any] | None = None
                 try:
                     parsed = json.loads(body_text)
