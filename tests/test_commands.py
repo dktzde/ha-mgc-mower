@@ -20,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components import mgc_mower
 from custom_components.mgc_mower import button, lawn_mower, number, schedule, switch
+from custom_components.mgc_mower.api import HandwiseGenieApiError
 from custom_components.mgc_mower.const import DOMAIN
 
 from .common import OTHER_SERIAL, SERIAL, FakeMower, FakeRegistries
@@ -290,9 +291,114 @@ def test_every_service_respects_the_target(service: str, data: dict[str, Any]) -
     with pytest.raises(ServiceValidationError):
         services.call(service, device_id=["unknown"], **data)
     assert first.commands == second.commands == []
+    if service not in ("stop_mow", "return_to_dock"):
+        with pytest.raises(ServiceValidationError, match="No command was sent"):
+            services.call(service, device_id=["device_2", "unknown"], **data)
+        assert first.commands == second.commands == []
     services.call(service, device_id=["device_2"], **data)
     assert first.commands == []
     assert second.commands[-1] == STATUS_REQUEST
+
+
+# -- stopping and docking: a problem with one mower must not keep the others running ---------------------
+
+HALT_SERVICES = pytest.mark.parametrize(
+    ("service", "command"), [("stop_mow", ("stop_all_tasks", 1)), ("return_to_dock", ("charge_start", 1))]
+)
+
+
+def fail_command(monkeypatch: pytest.MonkeyPatch, mower: FakeMower, failing: str) -> None:
+    """Let the cloud refuse one command of this mower."""
+    send = mower.client.async_publish_service_command
+
+    async def publish(*, cmd: str, data: Any) -> None:
+        if cmd == failing:
+            raise HandwiseGenieApiError(f"Command '{cmd}' failed (500)")
+        await send(cmd=cmd, data=data)
+
+    monkeypatch.setattr(mower.client, "async_publish_service_command", publish)
+
+
+@HALT_SERVICES
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"entity_id": ["lawn_mower.unknown", "lawn_mower.mower_2"]},
+        {"device_id": ["device_2", "unknown"]},
+        {"serial_number": ["unknown", OTHER_SERIAL]},
+        {"entity_id": "group.mixed"},
+    ],
+    ids=str,
+)
+def test_halt_reaches_the_known_mowers_of_a_mixed_target(
+    service: str, command: tuple[str, Any], target: dict[str, Any]
+) -> None:
+    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
+    services = Services(first, second, groups={"group.mixed": ["lawn_mower.unknown", "lawn_mower.mower_2"]})
+    with pytest.raises(
+        ServiceValidationError, match=rf"found for \w+ '[\w.]*unknown'\. The command was sent to: {OTHER_SERIAL}\.$"
+    ):
+        services.call(service, **target)
+    assert first.commands == []
+    assert second.commands == [command, STATUS_REQUEST]
+    assert second.refreshes == 1
+
+
+@HALT_SERVICES
+def test_halt_goes_on_after_a_cloud_error(
+    monkeypatch: pytest.MonkeyPatch, service: str, command: tuple[str, Any]
+) -> None:
+    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
+    fail_command(monkeypatch, first, command[0])
+    with pytest.raises(HandwiseGenieApiError) as caught:
+        Services(first, second).call(service, device_id=["device_1", "device_2", "unknown"])
+    assert str(caught.value) == (
+        f"No target mower found for device_id 'unknown'. Mower {SERIAL}: Command '{command[0]}' failed (500). "
+        f"The command was sent to: {OTHER_SERIAL}."
+    )
+    assert first.commands == []
+    assert second.commands == [command, STATUS_REQUEST]
+
+
+@HALT_SERVICES
+def test_halt_goes_on_after_a_failed_status_request(
+    monkeypatch: pytest.MonkeyPatch, service: str, command: tuple[str, Any]
+) -> None:
+    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
+    fail_command(monkeypatch, first, "get_all_props")
+    with pytest.raises(HandwiseGenieApiError, match=f"'get_all_props' failed.*sent to: {SERIAL}, {OTHER_SERIAL}"):
+        Services(first, second).call(service)
+    assert first.commands == [command]
+    assert second.commands == [command, STATUS_REQUEST]
+
+
+@HALT_SERVICES
+def test_halt_does_not_claim_success_when_no_mower_was_reached(
+    monkeypatch: pytest.MonkeyPatch, service: str, command: tuple[str, Any]
+) -> None:
+    mower = FakeMower()
+    fail_command(monkeypatch, mower, command[0])
+    with pytest.raises(HandwiseGenieApiError) as caught:
+        Services(mower).call(service)
+    assert "was sent" not in str(caught.value)
+
+
+@pytest.mark.parametrize("service", ["stop_mow", "return_to_dock"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"entity_id": ["lawn_mower.unknown"]},
+        {"area_id": "garden"},
+        {"entity_id": []},
+        {"device_id": ["device_1", "unknown"], "exclude": {"device_id": ["device_1"]}},
+    ],
+    ids=str,
+)
+def test_halt_without_any_known_mower_sends_nothing(service: str, target: dict[str, Any]) -> None:
+    mower = FakeMower()
+    with pytest.raises(ServiceValidationError, match="No command was sent"):
+        Services(mower).call(service, **target)
+    assert mower.commands == []
 
 
 # -- services.yaml: what the Home Assistant UI offers and sends ----------------------------------------

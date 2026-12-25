@@ -27,7 +27,7 @@ These rules apply to every session, also to Claude Code on the web.
 - Only `ctl_rainer`, `mow_delay` and `mow_regular` are written to the mower without asking; everything else (especially `ota_start`) only with explicit approval.
 - Rain wait time is sent as `mow_delay` in minutes (0–12 h); the app only offers 1–3 h and overwrites the value if changed there.
 - Documentation-only changes get no new version.
-- Service targets are resolved through the registries (`_resolve_target_coordinators`). Only a call without any target goes to all mowers; a target that is not found is an error and must never widen the call.
+- Service targets are resolved through the registries (`_resolve_target_coordinators`). Only a call without any target goes to all mowers; a target that is not found is an error and must never widen the call. Actions that start or set something are then refused completely; `stop_mow` and `return_to_dock` first reach every mower they can and report problems afterwards (`_async_halt_targets`).
 - Unknown event codes: notify once per code and installation; `0` and empty values are never reported; the issue link carries no serial number, IP address or account data. English translation names equal the code's `name=` values, so English entity IDs stay the same.
 - New event codes: add them to `KNOWN_EVENT_CODES` in `event_codes.py` and to the table in `extras/event_codes/README.md`.
 - Cloud requests use the shared `REQUEST_TIMEOUT` from `const.py`; the first fetch uses `async_config_entry_first_refresh()`, so a failed fetch retries the setup instead of creating entities without data.

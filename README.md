@@ -61,7 +61,7 @@
 | Binary sensors | Connection · Charging · Rain detection · Error · Safety trigger |
 | Sensors | Mower status · Battery level · Mowing progress · Mowing area · Cutting height · Mowing schedule · Rain wait time · Rain effect · Error code · Event code · PIN status · Mode · WiFi signal · IP address · Current mow passes · firmware of four boards · map and path data |
 
-**Actions:** `set_mowing_schedule`, `start_full_mow`, `start_zone_mow`, `start_auto_zone_mow`, `stop_mow`, `return_to_dock`, `set_mow_height`, `set_custom_mowing_direction`, `set_voice_volume` (all in the `mgc_mower` domain). Without a target an action goes to **all** mowers of the account; with a target only to the mowers it names (entity, device, area, floor, label or `serial_number`), and it fails if one of them is not found.
+**Actions:** `set_mowing_schedule`, `start_full_mow`, `start_zone_mow`, `start_auto_zone_mow`, `stop_mow`, `return_to_dock`, `set_mow_height`, `set_custom_mowing_direction`, `set_voice_volume` (all in the `mgc_mower` domain). Without a target an action goes to **all** mowers of the account; with a target only to the mowers it names (entity, device, area, floor, label or `serial_number`), and it fails if one of them is not found. `stop_mow` and `return_to_dock` still reach the other mowers before they report the error.
 
 ```yaml
 action: mgc_mower.set_mowing_schedule

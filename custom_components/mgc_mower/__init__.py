@@ -204,38 +204,50 @@ def _serials_in_target(
     return found, unknown
 
 
-def _resolve_target_coordinators(
+def _find_target_coordinators(
     hass: HomeAssistant, service_data: dict
-) -> list[HandwiseGenieDataUpdateCoordinator]:
-    """Return the mowers a service call is meant for.
+) -> tuple[list[HandwiseGenieDataUpdateCoordinator], list[str]]:
+    """Return the mowers a service call is meant for, and the named items that are no mower.
 
     A call without any target goes to all mowers. A target that does not lead to a
     mower is an error, it must never widen the call to all mowers.
     """
     coordinators = _all_coordinators(hass)
     if not any(key in service_data for key in TARGET_KEYS):
-        return coordinators
+        return coordinators, []
 
     serial_numbers = {coordinator.client.serial_number for coordinator in coordinators}
     found, unknown = _serials_in_target(hass, service_data, serial_numbers)
-    if unknown:
-        raise ServiceValidationError(
-            f"No target mower found for {', '.join(unknown)}. No command was sent."
-        )
     if exclude := service_data.get("exclude"):
         # Excluding something that is no mower is fine, e.g. a light in the same area.
         found -= _serials_in_target(
             hass, exclude, serial_numbers, include_hidden=True
         )[0]
     if not found:
+        what = f"for {', '.join(unknown)}" if unknown else "in the given target"
         raise ServiceValidationError(
-            "No target mower found in the given target. No command was sent."
+            f"No target mower found {what}. No command was sent."
         )
     return [
         coordinator
         for coordinator in coordinators
         if coordinator.client.serial_number in found
-    ]
+    ], unknown
+
+
+def _resolve_target_coordinators(
+    hass: HomeAssistant, service_data: dict
+) -> list[HandwiseGenieDataUpdateCoordinator]:
+    """Return the mowers of a service call that starts or changes something.
+
+    It is refused completely if only one of the named items is no mower.
+    """
+    coordinators, unknown = _find_target_coordinators(hass, service_data)
+    if unknown:
+        raise ServiceValidationError(
+            f"No target mower found for {', '.join(unknown)}. No command was sent."
+        )
+    return coordinators
 
 
 def _normalize_zone_selector(value: object) -> list[str | int]:
@@ -429,25 +441,45 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
             await _async_sync_after_command(coordinator)
 
-    async def _handle_stop_mow(service_call) -> None:
-        targets = _resolve_target_coordinators(hass, service_call.data)
+    async def _async_halt_targets(service_call, cmd: str) -> None:
+        """Send a command that ends mowing to every mower that can be reached.
+
+        An unknown item in the target or a cloud error for one mower must not keep
+        the others running, so problems are only reported at the end.
+        """
+        targets, unknown = _find_target_coordinators(hass, service_call.data)
         if not targets:
             raise HandwiseGenieApiError("No target Handwise mower found")
+        reached: list[HandwiseGenieDataUpdateCoordinator] = []
+        failures: list[str] = []
         for coordinator in targets:
-            await coordinator.client.async_publish_service_command(
-                cmd="stop_all_tasks", data=1
-            )
-            await _async_sync_after_command(coordinator)
+            try:
+                await coordinator.client.async_publish_service_command(cmd=cmd, data=1)
+            except HandwiseGenieApiError as err:
+                failures.append(f"Mower {coordinator.client.serial_number}: {err}.")
+            else:
+                reached.append(coordinator)
+        for coordinator in reached:
+            try:
+                await _async_sync_after_command(coordinator)
+            except HandwiseGenieApiError as err:
+                failures.append(f"Mower {coordinator.client.serial_number}: {err}.")
+        if not unknown and not failures:
+            return
+        message = list(failures)
+        if unknown:
+            message.insert(0, f"No target mower found for {', '.join(unknown)}.")
+        if reached:
+            serials = ", ".join(item.client.serial_number for item in reached)
+            message.append(f"The command was sent to: {serials}.")
+        error = HandwiseGenieApiError if failures else ServiceValidationError
+        raise error(" ".join(message))
+
+    async def _handle_stop_mow(service_call) -> None:
+        await _async_halt_targets(service_call, "stop_all_tasks")
 
     async def _handle_return_to_dock(service_call) -> None:
-        targets = _resolve_target_coordinators(hass, service_call.data)
-        if not targets:
-            raise HandwiseGenieApiError("No target Handwise mower found")
-        for coordinator in targets:
-            await coordinator.client.async_publish_service_command(
-                cmd="charge_start", data=1
-            )
-            await _async_sync_after_command(coordinator)
+        await _async_halt_targets(service_call, "charge_start")
 
     async def _handle_set_mow_height(service_call) -> None:
         targets = _resolve_target_coordinators(hass, service_call.data)
