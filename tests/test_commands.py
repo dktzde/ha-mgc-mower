@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +22,7 @@ from custom_components import mgc_mower
 from custom_components.mgc_mower import button, lawn_mower, number, schedule, switch
 from custom_components.mgc_mower.const import DOMAIN
 
-from .common import OTHER_SERIAL, SERIAL, FakeMower
+from .common import OTHER_SERIAL, SERIAL, FakeMower, FakeRegistries
 
 STATUS_REQUEST = ("get_all_props", 1)  # sent after every command to get the new values soon
 
@@ -41,20 +40,22 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 class Services:
     """Registers the services of the integration and calls them like Home Assistant (schema, then handler)."""
 
-    def __init__(self, *mowers: FakeMower, entities: dict[str, dict[str, Any]] | None = None) -> None:
+    def __init__(self, *mowers: FakeMower, groups: dict[str, list[str]] | None = None) -> None:
         self._services: dict[str, tuple[Callable[..., Any], vol.Schema]] = {}
-        entities = entities or {}
+        self.registries = FakeRegistries(*mowers)
+        groups = groups or {}
         hass = SimpleNamespace(
             data={DOMAIN: {"entry": list(mowers)}},
             services=SimpleNamespace(
                 has_service=lambda domain, name: name in self._services,
                 async_register=lambda domain, name, handler, schema: self._services.update({name: (handler, schema)}),
             ),
-            states=SimpleNamespace(
+            states=SimpleNamespace(  # only groups: the mowers are unavailable and have no attributes
                 get=lambda entity_id: (
-                    SimpleNamespace(attributes=entities[entity_id]) if entity_id in entities else None
+                    SimpleNamespace(attributes={"entity_id": groups[entity_id]}) if entity_id in groups else None
                 )
             ),
+            **self.registries.as_hass_attributes(),
         )
         asyncio.run(mgc_mower._async_register_services(hass))
 
@@ -114,55 +115,175 @@ def test_invalid_service_data_is_refused(service: str, data: dict[str, Any]) -> 
     assert mower.commands == []
 
 
-def test_service_goes_only_to_the_chosen_mower() -> None:
-    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
-    services = Services(first, second, entities={"lawn_mower.second": {"serial_number": OTHER_SERIAL}})
+# -- targets: which mower a service call reaches --------------------------------------------------------
 
-    services.call("start_full_mow", entity_id="lawn_mower.second")
-    assert first.commands == []
-    assert ("mow_start", 1) in second.commands
 
-    second.commands.clear()
-    services.call("start_full_mow", serial_number=[SERIAL])
-    assert ("mow_start", 1) in first.commands
-    assert second.commands == []
+def started(target: dict[str, Any], change: Callable[[FakeRegistries], Any] | None = None) -> list[int]:
+    """Start two mowers with this target and return the numbers of those that got the command."""
+    mowers = (FakeMower(), FakeMower(serial_number=OTHER_SERIAL))
+    services = Services(
+        *mowers,
+        groups={
+            "group.second": ["lawn_mower.mower_2"],
+            "group.nested": ["group.second"],
+            "group.mixed": ["light.lamp", "lawn_mower.mower_2"],
+            "group.empty": [],
+        },
+    )
+    if change:
+        change(services.registries)
+    try:
+        services.call("start_full_mow", **target)
+    except HomeAssistantError:
+        assert [mower.commands for mower in mowers] == [[], []]  # an error means that nothing was sent at all
+        raise
+    return [number for number, mower in enumerate(mowers, start=1) if ("mow_start", 1) in mower.commands]
 
 
 def test_service_without_target_goes_to_all_mowers() -> None:
-    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
-    Services(first, second).call("return_to_dock")
-    assert first.commands == second.commands == [("charge_start", 1), STATUS_REQUEST]
+    assert started({}) == [1, 2]
 
 
-def test_unknown_serial_number_is_an_error() -> None:
-    mower = FakeMower()
-    with pytest.raises(HomeAssistantError, match="No target"):
-        Services(mower).call("start_full_mow", serial_number="MGC-TEST-9999")
-    assert mower.commands == []
-
-
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="_resolve_target_coordinators: a target that names no known mower counts as no target, so the command goes "
-    "to all mowers of the account (unavailable entities have no serial_number attribute, devices are never looked up)",
-)
 @pytest.mark.parametrize(
-    ("target", "entities"),
+    ("target", "numbers"),
     [
-        ({"entity_id": "lawn_mower.second"}, {}),
-        ({"entity_id": "lawn_mower.second"}, {"lawn_mower.second": {}}),
-        ({"device_id": ["device-of-the-second-mower"]}, {}),
+        ({"serial_number": SERIAL}, [1]),
+        ({"serial_number": [OTHER_SERIAL]}, [2]),
+        ({"entity_id": "lawn_mower.mower_2"}, [2]),
+        ({"entity_id": ["sensor.mower_2_battery"]}, [2]),
+        ({"entity_id": ["lawn_mower.mower_1", "lawn_mower.mower_2"]}, [1, 2]),
+        ({"entity_id": "group.nested"}, [2]),
+        ({"device_id": "device_2"}, [2]),
+        ({"device_id": ["device_1"]}, [1]),
+        ({"device_id": ["device_1"], "entity_id": "lawn_mower.mower_2"}, [1, 2]),
+        ({"device_id": ["device_1", "device_2"], "exclude": {"entity_id": ["lawn_mower.mower_1"]}}, [2]),
     ],
-    ids=["unknown entity", "unavailable entity", "device"],
 )
-def test_unresolved_target_does_not_start_all_mowers(
-    target: dict[str, Any], entities: dict[str, dict[str, Any]]
-) -> None:
-    first, second = FakeMower(), FakeMower(serial_number=OTHER_SERIAL)
-    with contextlib.suppress(HomeAssistantError):  # an error is fine, a command to another mower is not
-        Services(first, second, entities=entities).call("start_full_mow", **target)
+def test_target_reaches_only_the_named_mowers(target: dict[str, Any], numbers: list[int]) -> None:
+    assert started(target) == numbers
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"serial_number": "MGC-TEST-9999"},
+        {"serial_number": [SERIAL, "MGC-TEST-9999"]},
+        {"serial_number": ""},  # e.g. an empty template
+        {"serial_number": []},
+        {"entity_id": "lawn_mower.unknown"},
+        {"entity_id": ["lawn_mower.mower_1", "lawn_mower.unknown"]},
+        {"entity_id": "light.lamp"},
+        {"entity_id": "group.mixed"},
+        {"entity_id": "group.empty"},
+        {"entity_id": "group.unknown"},
+        {"entity_id": []},
+        {"device_id": "unknown"},
+        {"device_id": ["device_1", "unknown"]},
+        {"device_id": "device_lamp"},
+        {"device_id": "none"},
+        {"device_id": None},
+        {"area_id": "garden"},  # no mower there
+        {"area_id": "unknown"},
+        {"floor_id": "outside"},
+        {"label_id": "mowers"},
+        {"device_id": "device_1", "exclude": {"device_id": "device_1"}},
+        {"exclude": {"device_id": "device_1"}},
+    ],
+    ids=str,
+)
+def test_target_without_a_mower_is_an_error_and_starts_nothing(target: dict[str, Any]) -> None:
+    with pytest.raises(ServiceValidationError, match="No target mower found"):
+        started(target)
+
+
+def test_error_names_the_item_that_is_no_mower() -> None:
+    with pytest.raises(ServiceValidationError, match=r"for entity_id 'light\.lamp', device_id 'unknown'\. No command"):
+        started({"entity_id": ["lawn_mower.mower_1", "light.lamp"], "device_id": "unknown"})
+
+
+@pytest.mark.parametrize(
+    ("target", "numbers"),
+    [
+        ({"area_id": "garden"}, [1]),
+        ({"area_id": ["kitchen", "yard"]}, [2]),
+        ({"area_id": "garden", "device_id": "device_2"}, [1, 2]),
+        ({"floor_id": "outside"}, [1, 2]),
+        ({"floor_id": "outside", "exclude": {"area_id": ["garden"], "entity_id": ["light.lamp"]}}, [2]),
+    ],
+)
+def test_areas_and_floors(target: dict[str, Any], numbers: list[int]) -> None:
+    def place(registries: FakeRegistries) -> None:
+        registries.devices["device_1"].area_id = "garden"
+        registries.devices["device_2"].area_id = "garden"
+        registries.entities["lawn_mower.mower_2"].area_id = "yard"  # wins over the area of the device
+
+    assert started(target, place) == numbers
+
+
+@pytest.mark.parametrize("labelled", ["entity", "device", "area"])
+def test_labels(labelled: str) -> None:
+    def label(registries: FakeRegistries) -> None:
+        registries.devices["device_1"].area_id = "yard"
+        registries.devices["device_2"].area_id = "garden"
+        {
+            "entity": registries.entities["lawn_mower.mower_2"],
+            "device": registries.devices["device_2"],
+            "area": registries.areas["garden"],
+        }[labelled].labels.add("mowers")
+
+    assert started({"label_id": "mowers"}, label) == [2]
+
+
+def test_label_on_another_entity_of_the_mower_does_not_start_it() -> None:
+    # e.g. a label for all battery sensors
+    with pytest.raises(ServiceValidationError):
+        started({"label_id": "x"}, lambda registries: registries.entities["sensor.mower_1_battery"].labels.add("x"))
+
+
+def test_hidden_mower_is_only_reached_by_its_id_but_can_be_excluded_by_area() -> None:
+    def hide(registries: FakeRegistries) -> None:
+        registries.devices["device_1"].area_id = registries.devices["device_2"].area_id = "garden"
+        registries.entities["lawn_mower.mower_1"].hidden_by = "user"
+
+    assert started({"area_id": "garden"}, hide) == [2]
+    assert started({"entity_id": "lawn_mower.mower_1"}, hide) == [1]
+    with pytest.raises(ServiceValidationError):
+        started({"entity_id": "lawn_mower.mower_1", "exclude": {"area_id": "garden"}}, hide)
+
+
+def test_mower_of_an_account_that_is_not_loaded_is_an_error() -> None:
+    def add(registries: FakeRegistries) -> None:
+        registries.devices["device_3"] = SimpleNamespace(
+            identifiers={(DOMAIN, "MGC-TEST-0003")}, area_id=None, labels=set()
+        )
+
+    with pytest.raises(ServiceValidationError, match="device_3"):
+        started({"device_id": "device_3"}, add)
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        ("start_full_mow", {}),
+        ("stop_mow", {}),
+        ("return_to_dock", {}),
+        ("set_mow_height", {"mow_height": 50}),
+        ("set_voice_volume", {"voice_volume": 30}),
+        ("set_custom_mowing_direction", {"mow_direction": 90}),
+        ("set_mowing_schedule", {"entries": []}),
+        ("start_zone_mow", {"zones": 100}),
+        ("start_auto_zone_mow", {"auto_zones": 1}),
+    ],
+)
+def test_every_service_respects_the_target(service: str, data: dict[str, Any]) -> None:
+    first, second = FakeMower(ZONES), FakeMower(ZONES, serial_number=OTHER_SERIAL)
+    services = Services(first, second)
+    with pytest.raises(ServiceValidationError):
+        services.call(service, device_id=["unknown"], **data)
+    assert first.commands == second.commands == []
+    services.call(service, device_id=["device_2"], **data)
     assert first.commands == []
+    assert second.commands[-1] == STATUS_REQUEST
 
 
 # -- services.yaml: what the Home Assistant UI offers and sends ----------------------------------------

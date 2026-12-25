@@ -184,6 +184,21 @@ def cv_time(value: Any) -> time:
         raise vol.Invalid(f"Invalid time specified: {value}") from err
 
 
+# -- registries and groups -----------------------------------------------------------------------------
+
+
+def expand_entity_ids(hass: Any, entity_ids: list[str]) -> list[str]:
+    """helpers.group.expand_entity_ids: replace groups by their members."""
+    found: list[str] = []
+    for entity_id in entity_ids:
+        if entity_id.startswith("group."):
+            state = hass.states.get(entity_id)
+            found += expand_entity_ids(hass, state.attributes["entity_id"]) if state else []
+        else:
+            found.append(entity_id)
+    return found
+
+
 # -- util.dt ------------------------------------------------------------------------------------------
 
 
@@ -232,6 +247,7 @@ _MODULES: dict[str, dict[str, Any]] = {
     },
     "homeassistant.helpers": {},
     "homeassistant.helpers.aiohttp_client": {"async_get_clientsession": _unused},
+    "homeassistant.helpers.area_registry": {"async_get": lambda hass: hass.area_registry},
     "homeassistant.helpers.config_validation": {
         "boolean": cv_boolean,
         "ensure_list": cv_ensure_list,
@@ -239,12 +255,13 @@ _MODULES: dict[str, dict[str, Any]] = {
         "string": cv_string,
         "time": cv_time,
     },
-    "homeassistant.helpers.device_registry": {"DeviceInfo": dict},
+    "homeassistant.helpers.device_registry": {"DeviceInfo": dict, "async_get": lambda hass: hass.device_registry},
     "homeassistant.helpers.entity_platform": {"AddEntitiesCallback": Any},
     "homeassistant.helpers.entity_registry": {
         "async_entries_for_config_entry": _unused,
-        "async_get": _unused,
+        "async_get": lambda hass: hass.entity_registry,
     },
+    "homeassistant.helpers.group": {"expand_entity_ids": expand_entity_ids},
     "homeassistant.helpers.storage": {"Store": Store},
     "homeassistant.helpers.update_coordinator": {
         "CoordinatorEntity": CoordinatorEntity,

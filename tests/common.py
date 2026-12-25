@@ -40,3 +40,51 @@ class FakeMower:
 
     async def async_request_refresh(self) -> None:
         self.refreshes += 1
+
+
+class FakeRegistries:
+    """Area, device and entity registry of Home Assistant.
+
+    Mower n is the device "device_n" with the entities lawn_mower.mower_n and sensor.mower_n_battery, no matter
+    whether they are available. The lamp belongs to another integration. The tests change entries directly.
+    """
+
+    def __init__(self, *mowers: FakeMower) -> None:
+        self.areas = {
+            name: SimpleNamespace(floor_id=floor, labels=set())
+            for name, floor in {"garden": "outside", "yard": "outside", "kitchen": "inside"}.items()
+        }
+        self.devices = {"device_lamp": self._device(("lamp", "1"))}
+        self.entities = {"light.lamp": self._entity("lamp", "device_lamp", "1")}
+        for number, mower in enumerate(mowers, start=1):
+            serial_number, device_id = mower.client.serial_number, f"device_{number}"
+            self.devices[device_id] = self._device(("mgc_mower", serial_number))
+            for entity_id, key in (
+                (f"lawn_mower.mower_{number}", "lawn_mower"),
+                (f"sensor.mower_{number}_battery", "battery_level"),
+            ):
+                self.entities[entity_id] = self._entity("mgc_mower", device_id, f"{serial_number}_{key}")
+
+    @staticmethod
+    def _device(identifier: tuple[str, str]) -> SimpleNamespace:
+        return SimpleNamespace(identifiers={identifier}, area_id=None, labels=set())
+
+    @staticmethod
+    def _entity(platform: str, device_id: str, unique_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            platform=platform, device_id=device_id, unique_id=unique_id, area_id=None, labels=set(), hidden_by=None
+        )
+
+    def _entity_id(self, domain: str, platform: str, unique_id: str) -> str | None:
+        for entity_id, entity in self.entities.items():
+            if (entity_id.split(".")[0], entity.platform, entity.unique_id) == (domain, platform, unique_id):
+                return entity_id
+        return None
+
+    def as_hass_attributes(self) -> dict[str, Any]:
+        """Return the attributes from which tests/ha_stubs.py takes the registries."""
+        return {
+            "area_registry": SimpleNamespace(async_get_area=self.areas.get),
+            "device_registry": SimpleNamespace(async_get=self.devices.get),
+            "entity_registry": SimpleNamespace(async_get=self.entities.get, async_get_entity_id=self._entity_id),
+        }
