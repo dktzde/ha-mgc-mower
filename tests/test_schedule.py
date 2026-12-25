@@ -129,16 +129,24 @@ def test_one_invalid_entry_refuses_the_whole_schedule() -> None:
         schedule.build_schedule_command([entry(), entry(weekday="tue", cutter_height=33)])
 
 
-@pytest.mark.xfail(
-    raises=KeyError,
-    strict=True,
-    reason="build_schedule_command promises ValueError for incomplete entries but raises KeyError; "
-    "not reachable through the service, whose schema requires these fields",
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"start": None}, "needs start"),
+        ({"cutter_height": None}, "needs cutter_height"),
+        ({"direction": "diagonal"}, "one of perpendicular, parallel, cross"),
+    ],
 )
-@pytest.mark.parametrize("changes", [{"start": None}, {"cutter_height": None}, {"direction": "diagonal"}])
-def test_incomplete_entry_is_reported_as_value_error(changes: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
+def test_incomplete_entry_is_reported_as_value_error(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         schedule.build_schedule_command([entry(**changes)])
+
+
+@pytest.mark.parametrize("key", ["start", "cutter_height", "direction"])
+def test_field_without_a_value_is_reported_as_value_error(key: str) -> None:
+    # As read back from the sensor when the mower reports something unreadable.
+    with pytest.raises(ValueError):
+        schedule.build_schedule_command([entry() | {key: None}])
 
 
 @pytest.mark.parametrize(
