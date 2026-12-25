@@ -739,7 +739,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         except HandwiseGenieApiError as err:
             _LOGGER.warning(
-                "Failed to fetch temporary IoT credentials for %s (%s), falling back to static signing: %s",
+                "Failed to fetch temporary IoT credentials for %s (%s), trying again with the first status request: %s",
                 device.alias,
                 device.serial_number,
                 err,

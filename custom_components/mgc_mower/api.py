@@ -632,23 +632,18 @@ class HandwiseShadowApiClient:
         """Build the default Handwise IoT endpoint host for a region."""
         return IOT_ENDPOINT_TEMPLATE.format(region=region_name)
 
+    def _signing_credentials(self) -> HandwiseTemporaryIotCredentials:
+        if self._temporary_credentials is None:
+            raise HandwiseGenieApiError(
+                "No IoT credentials received from the cloud yet, the request cannot be signed"
+            )
+        return self._temporary_credentials
+
     def _access_key_id(self) -> str:
-        if self._temporary_credentials is not None:
-            return self._temporary_credentials.access_key_id
-        if self._iot_endpoint == CN_NORTHWEST_IOT_ENDPOINT:
-            return AWS_ACCESS_KEY_CN_NORTHWEST
-        if self.signing_region.startswith("cn"):
-            return AWS_ACCESS_KEY_CN
-        return AWS_ACCESS_KEY_DEFAULT
+        return self._signing_credentials().access_key_id
 
     def _secret_access_key(self) -> str:
-        if self._temporary_credentials is not None:
-            return self._temporary_credentials.secret_access_key
-        if self._iot_endpoint == CN_NORTHWEST_IOT_ENDPOINT:
-            return AWS_SECRET_KEY_CN_NORTHWEST
-        if self.signing_region.startswith("cn"):
-            return AWS_SECRET_KEY_CN
-        return AWS_SECRET_KEY_DEFAULT
+        return self._signing_credentials().secret_access_key
 
     def _session_token(self) -> str | None:
         if self._temporary_credentials is not None:

@@ -422,16 +422,23 @@ def test_credentials_cannot_be_renewed_without_an_account() -> None:
         asyncio.run(client.async_ensure_temporary_credentials())
 
 
-@pytest.mark.xfail(
-    raises=NameError,
-    strict=True,
-    reason="the fallback without temporary credentials uses the constants AWS_ACCESS_KEY_*, AWS_SECRET_KEY_* and "
-    "CN_NORTHWEST_IOT_ENDPOINT, which api.py neither defines nor imports",
+@pytest.mark.parametrize("endpoint", [ENDPOINT, "abc.iot.cn-northwest-1.amazonaws.com.cn"])
+@pytest.mark.parametrize(
+    "request_to_mower",
+    [
+        lambda client: client.async_get_shadow_reported_state(),
+        lambda client: client.async_publish_service_command(cmd="mow_start", data=1),
+    ],
+    ids=["state", "command"],
 )
-def test_request_without_credentials_is_an_api_error() -> None:
-    session = FakeSession(FORBIDDEN)
-    with pytest.raises(api.HandwiseGenieApiError):
-        asyncio.run(shadow_client(session, credentials=False, account=False).async_get_shadow_reported_state())
+def test_request_without_credentials_is_an_api_error(
+    request_to_mower: Callable[[api.HandwiseShadowApiClient], Awaitable[Any]], endpoint: str
+) -> None:
+    session = FakeSession()
+    client = shadow_client(session, credentials=False, account=False, iot_endpoint=endpoint)
+    with pytest.raises(api.HandwiseGenieApiError, match="No IoT credentials"):
+        asyncio.run(request_to_mower(client))
+    assert session.requests == []
 
 
 # -- endpoint and region -------------------------------------------------------------------------------
