@@ -113,7 +113,7 @@ ACCOUNT_CALLS: dict[str, Callable[[api.HandwiseCloudApiClient], Awaitable[Any]]]
 }
 account_calls = pytest.mark.parametrize("call", ACCOUNT_CALLS.values(), ids=ACCOUNT_CALLS)
 
-LATIN_1_PAGE = "<html>Wartung für alle</html>".encode("latin-1")  # no valid UTF-8
+LATIN_1_PAGE = "<html>Maintenance costs £1</html>".encode("latin-1")  # no valid UTF-8
 not_json = pytest.mark.parametrize(
     "body", ["<html>Maintenance</html>", '{"code": 0', LATIN_1_PAGE], ids=["html", "cut off", "latin-1"]
 )
@@ -156,7 +156,7 @@ def test_account_answer_that_is_not_json_is_an_api_error(
 
 @account_calls
 def test_error_page_that_is_not_utf8_is_an_api_error(call: Callable[..., Awaitable[Any]]) -> None:
-    with pytest.raises(api.HandwiseGenieApiError, match=r"\(503\): .*Wartung f.r alle"):
+    with pytest.raises(api.HandwiseGenieApiError, match=r"\(503\): .*Maintenance costs .1"):
         asyncio.run(call(cloud_client(FakeSession(Reply(body=LATIN_1_PAGE, status=503)))))
 
 
